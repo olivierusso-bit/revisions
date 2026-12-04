@@ -2,7 +2,9 @@
 /* ============================================================
    INTERMÉDIAIRE DES SCORES — Révisions Livio & Liano (refonte 2026, étape D4)
    À coller dans Apps Script, attaché à la feuille Google « Révisions – scores ».
-   Versions : 1 (01.11.2026) · 1.1 (01.11.2026 : @OnlyCurrentDoc, l'autorisation Google ne couvre que cette feuille).
+   Versions : 1 (01.11.2026) · 1.1 (01.11.2026 : @OnlyCurrentDoc, l'autorisation Google ne couvre que cette feuille)
+   · 2 (03.12.2026 : un enregistrement refusé (trop gros, outil ou id absent, opération inconnue) n'est plus compté comme reçu :
+     la réponse de « batch » donne refus:[{ id, erreur }], et l'outil (noyau v17) le dit au lieu de le croire envoyé).
 
    Ce qu'il fait : il est le seul à lire et écrire la feuille. Les outils de révision (site GitHub Pages)
    lui envoient leurs tests ; il vérifie le code de l'élève, puis range le test dans l'onglet de l'élève.
@@ -20,7 +22,7 @@
        { eleve, code, action:"ping" }                        → { ok:true }
        { eleve, code, action:"list", quiz }                  → { ok:true, items:[{ id, type, date, maj, data }] }
        { eleve, code, action:"batch", ops:[{ op:"put"|"del", quiz, id, type, date, data }] }
-                                                             → { ok:true, done:n }
+                                                             → { ok:true, done:n, refus:[{ id, erreur }] }
    Protections : code vérifié à chaque appel ; 8 codes faux de suite → l'élève est bloqué 15 minutes ;
    50 opérations au plus par envoi, 400 000 caractères au plus par enregistrement ; un seul envoi écrit à la fois.
    ============================================================ */
@@ -33,7 +35,7 @@ function doPost(e){
   try { req = JSON.parse(e.postData.contents); } catch(err){ return reponse({ ok:false, erreur:"requete" }); }
   return reponse(traiter(req));
 }
-function doGet(){ return reponse({ ok:true, service:"revisions-scores", version:1 }); }
+function doGet(){ return reponse({ ok:true, service:"revisions-scores", version:2 }); }
 
 function traiter(req){
   const eleve = String(req.eleve || "");
@@ -54,9 +56,9 @@ function traiter(req){
     const verrou = LockService.getScriptLock();
     if (!verrou.tryLock(20000)) return { ok:false, erreur:"occupe" };
     try {
-      let n = 0;
-      ops.forEach(o => { if (appliquer(feuille, o)) n++; });
-      return { ok:true, done:n };
+      let n = 0; const refus = [];
+      ops.forEach(o => { const r = appliquer(feuille, o); if (r === true) n++; else refus.push({ id:String(o && o.id || ""), erreur:r }); });
+      return { ok:true, done:n, refus };
     } finally { verrou.releaseLock(); }
   }
   return { ok:false, erreur:"action" };
@@ -91,14 +93,16 @@ function trouver(f, quiz, id){
   return 0;
 }
 
+/* rend true si l'enregistrement est écrit, sinon la raison du refus (texte) */
 function appliquer(f, o){
+  o = o || {};
   const quiz = String(o.quiz || ""), id = String(o.id || "");
-  if (!quiz || !id || quiz.length > 120 || id.length > 160) return false;
+  if (!quiz || !id || quiz.length > 120 || id.length > 160) return "identifiant";
   const ligne = trouver(f, quiz, id);
   if (o.op === "del"){ if (ligne) f.deleteRow(ligne); return true; }
-  if (o.op !== "put") return false;
+  if (o.op !== "put") return "operation";
   const json = JSON.stringify(o.data == null ? null : o.data);
-  if (json.length > MAX_TAILLE) return false;
+  if (json.length > MAX_TAILLE) return "trop-gros";
   const morceaux = []; for (let i = 0; i < json.length; i += MORCEAU) morceaux.push(json.slice(i, i + MORCEAU));
   const valeurs = [id, quiz, (o.type === "doc" || o.type === "suppr") ? o.type : "test", Number(o.date) || 0, Date.now()].concat(morceaux);
   const cible = ligne || f.getLastRow() + 1;

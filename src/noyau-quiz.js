@@ -11,7 +11,7 @@
    hors correction en direct), noteAutre (phrase quand la réponse écrite n'a rien à voir).
    Une section de FICHE peut porter html (chaîne ou fonction qui la rend, déjà échappée) et count, en plus de pairs / tips / astuce.
    Ce qu'il attend de la COUCHE : l'objet COUCHE (rings, allCards, buildTest, isRight, cardFace, liveCands, hasLive).
-   Il fournit : stockage (Claude db / navigateur / mémoire), test en cours gardé, suivi graphique (anneaux, courbe,
+   Il fournit : stockage (Claude db / navigateur : IndexedDB, ou localStorage sans IndexedDB / mémoire), test en cours gardé, suivi graphique (anneaux, courbe,
    jour par jour, cartes qui résistent), Bilan, « Voir mes erreurs », rattrapage, note suisse, version papier,
    onglets et écrans, prompt d'analyse (âge déduit de la classe, jamais écrit en dur).
    Les clés de stockage et le format des historiques sont ceux des outils précédents : rien n'est perdu.
@@ -81,6 +81,16 @@
    niveau où elle est faite) ; aucun bouton ; un anneau (maths, Dossier) : une seule ligne « Questions testées » (ou « Cartes testées »),
    tous niveaux, au-dessus du tableau, sans barre par niveau ; le nombre total de tests passe dans la phrase sous le tableau ;
    lisible sans les couleurs (cases pleines et vides, nombres écrits, texte pour les lecteurs d'écran) ; rien d'autre ne change).
+   · 17 (03.12.2026 : panne du 03.12 — la mémoire localStorage du site (5 Mo pour tous les outils) était pleine : le test terminé
+   n'était plus gardé, donc plus envoyé, et le test en cours était vidé sur la feuille Google. Désormais : 1. sur le site, le test
+   terminé part vers la feuille AVANT d'être gardé sur l'appareil, et part même si l'appareil ne peut pas le garder (message clair) ;
+   2. le test en cours n'est vidé sur la feuille qu'après la confirmation que le test terminé y est arrivé (op.attend), et reste gardé
+   sur l'appareil quand le test terminé n'a pas pu l'être ; 3. stockage du site dans IndexedDB (module KV, mêmes clés, copie en mémoire
+   lue au chargement), localStorage seulement sans IndexedDB ; les données de l'outil encore dans localStorage y sont reprises puis
+   effacées ; 4. tests allégés à l'enregistrement (degonfler / gonfler : la copie des champs identiques dans question est retirée,
+   question.$c), environ 30 % de place en moins, dans Claude comme sur le site et la feuille ; les anciens tests sont lus tels quels ;
+   5. intermédiaire v2 : les enregistrements refusés par la feuille (trop gros) sont signalés (refus) et dits dans l'onglet Scores ;
+   avec l'intermédiaire v1, rien ne change. Écrans, calculs et format des scores inchangés).
    Accroches ajoutées à C4 (toutes facultatives) : COUCHE.vueFiche() remplace l'écran Fiche et OUTIL.ongletFiche [emoji, nom] son onglet ;
    COUCHE.vueCartes() remplace l'écran Cartes ; COUCHE.etat (champs ajoutés à S) ; COUCHE.charger() (au chargement, après le stockage) ;
    COUCHE.action(act, v, el) (boutons data-act que le noyau ne connaît pas) ; COUCHE.surNav() (changement d'onglet) ; COUCHE.onChange(e),
@@ -180,9 +190,111 @@ function buildTest(deckKeys, difficulty, limit, order){ return COUCHE.buildTest(
 /* ce que l'écran Paquets compte : les éléments des paquets, ou les cartes (OUTIL.compte = "cartes") */
 function compteSel(keys){ const n = keys.reduce((s,k) => s + (OUTIL.compte === "cartes" ? deckCards(k).length : DECK[k].items.length), 0); return { n, mot: OUTIL.compte === "cartes" ? "carte" : OUTIL.compte === "questions" ? "question" : "élément" }; }
 
+/* ---------- tests allégés (v17) ----------
+   Chaque question enregistrée gardait une seconde copie de son énoncé, de sa réponse et de son explication
+   (dans question). À l'enregistrement (navigateur, Claude, feuille Google), les champs de question identiques à ceux
+   de la ligne sont retirés et leur liste notée dans question.$c ; à la lecture, ils sont remis. Un test d'avant la v17
+   (sans $c) est lu tel quel. */
+const DUP_Q = ["prompt", "answer", "expl", "tag", "num", "ex", "ref"];
+function degonfler(att){
+  if (!att || !Array.isArray(att.questions)) return att;
+  return { ...att, questions:att.questions.map(x => {
+    const y = { ...x };
+    if (y.liveFixed === false) delete y.liveFixed;
+    if (y.liveSnap === "") delete y.liveSnap;
+    const q = x.question; if (!q || typeof q !== "object" || q.$c) return y;
+    const c = { ...q }, retires = [];
+    DUP_Q.forEach(k => { if (k in c && k in x && typeof c[k] !== "object" && c[k] === x[k]){ delete c[k]; retires.push(k); } });
+    if (!("ref" in q) && "exTitle" in c && c.exTitle === x.ref && typeof c.exTitle !== "object"){ delete c.exTitle; retires.push("exTitle"); }
+    if (c.hint === ""){ delete c.hint; retires.push("hint="); }
+    c.$c = retires; y.question = c; return y;
+  }) };
+}
+function gonfler(att){
+  if (!att || !Array.isArray(att.questions) || !att.questions.some(x => x && x.question && x.question.$c)) return att;
+  return { ...att, questions:att.questions.map(x => {
+    const y = { ...x, liveFixed:!!x.liveFixed, liveSnap:x.liveSnap || "" };
+    const q = x.question; if (!q || !q.$c) return y;
+    const c = { ...q }; delete c.$c;
+    q.$c.forEach(k => { if (k === "exTitle") c.exTitle = x.ref; else if (k === "hint=") c.hint = ""; else c[k] = x[k]; });
+    y.question = c; return y;
+  }) };
+}
+
+/* ---------- mémoire du navigateur (v17) ----------
+   Sur le site, les tests vivent dans IndexedDB (base « revisions-scores », magasin « kv »), dont la place se compte en
+   centaines de mégaoctets, et plus dans localStorage (5 Mo pour tout le site, partagés par tous les outils : plein, il
+   empêchait d'enregistrer et donc d'envoyer les tests). Les clés et les données sont les mêmes qu'avant. Au chargement,
+   les clés de l'outil sont lues une fois (copie en mémoire, lectures immédiates) ; chaque écriture part tout de suite.
+   Les données de cet outil restées dans localStorage y sont reprises puis effacées, ce qui libère de la place pour les
+   outils pas encore réassemblés. Sans IndexedDB (navigateur très ancien), localStorage comme avant. */
+const KV = {
+  db:null, cache:new Map(), err:false,
+  ouvrir(){
+    return new Promise(res => {
+      let fini = false; const fin = v => { if (!fini){ fini = true; res(v); } };
+      try {
+        if (!window.indexedDB) return fin(null);
+        const r = indexedDB.open("revisions-scores", 1);
+        r.onupgradeneeded = () => { try { r.result.createObjectStore("kv"); } catch(e){} };
+        r.onsuccess = () => fin(r.result); r.onerror = () => fin(null); r.onblocked = () => fin(null);
+        setTimeout(() => fin(null), 5000);
+      } catch(e){ fin(null); }
+    });
+  },
+  async init(){
+    this.db = await this.ouvrir(); if (!this.db) return false;
+    try {
+      await new Promise((res, rej) => {
+        const tx = this.db.transaction("kv", "readonly"), os = tx.objectStore("kv");
+        const range = IDBKeyRange.bound(QUIZ_ID + "-", QUIZ_ID + "-￿");
+        const rq = os.openCursor(range);
+        rq.onsuccess = () => { const cur = rq.result; if (cur){ this.cache.set(cur.key, cur.value); cur.continue(); } };
+        tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error);
+      });
+      return true;
+    } catch(e){ this.db = null; return false; }
+  },
+  get(k){ return this.cache.has(k) ? this.cache.get(k) : null; },
+  ecrire(fn){
+    return new Promise(res => {
+      try {
+        const tx = this.db.transaction("kv", "readwrite"); fn(tx.objectStore("kv"));
+        tx.oncomplete = () => res(true); tx.onerror = tx.onabort = () => { this.err = true; res(false); };
+      } catch(e){ this.err = true; res(false); }
+    });
+  },
+  set(k, v){ this.cache.set(k, v); return this.ecrire(os => os.put(v, k)); },
+  del(k){ this.cache.delete(k); return this.ecrire(os => os.delete(k)); },
+};
+/* localStorage, même interface (secours sans IndexedDB) ; set lève une erreur quand la place manque */
+const LS = {
+  get(k){ const v = localStorage.getItem(k); return v == null ? null : JSON.parse(v); },
+  set(k, v){ localStorage.setItem(k, JSON.stringify(v)); },
+  del(k){ localStorage.removeItem(k); },
+};
+/* reprend dans IndexedDB les données de cet outil restées dans localStorage, puis les efface de localStorage */
+async function migrerLocalStorage(){
+  let cles = [];
+  try { for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && k.startsWith(QUIZ_ID + "-")) cles.push(k); } } catch(e){ return; }
+  /* restent dans localStorage : l'essai de place et le réglage de la revue des cartes (couche Dossier, lu directement) */
+  cles = cles.filter(k => !/-(probe|revmode)$/.test(k));
+  for (const k of cles){
+    let v; try { v = JSON.parse(localStorage.getItem(k)); } catch(e){ continue; }
+    if (v == null) continue;
+    const deja = KV.get(k);
+    if (k === INDEX_KEY && Array.isArray(deja) && Array.isArray(v)) v = [...new Set([...deja, ...v])];
+    else if (k === SYNC.cleSuppr && Array.isArray(deja) && Array.isArray(v)) v = [...new Set([...deja, ...v])].slice(-500);
+    else if (k === SYNC.cleFile && Array.isArray(deja) && Array.isArray(v)){ const ids = new Set(deja.map(x => x.id)); v = [...deja, ...v.filter(x => !ids.has(x.id))]; }
+    else if (deja != null && !(k === DRAFT_ID && (v.saved || 0) > (deja.saved || 0))) { try { localStorage.removeItem(k); } catch(e){} continue; }
+    if (k.startsWith(ATTEMPT_PREFIX)) v = degonfler(v);
+    if (await KV.set(k, v)){ try { localStorage.removeItem(k); } catch(e){} }
+  }
+}
+
 /* ---------- stockage ---------- */
 const store = {
-  mode:"memory", col:null, mem:{}, memDocs:{},
+  mode:"memory", idb:false, col:null, mem:{}, memDocs:{},
   async init(){
     try {
       if (window.claude && window.claude.use){
@@ -190,33 +302,38 @@ const store = {
         if (db && user){ const uid = await user.id(); if (uid){ this.col = db.collection("data/users/" + uid); this.mode = "db"; return; } }
       }
     } catch(e){}
+    try { if (await KV.init()){ this.idb = true; this.mode = "local"; await migrerLocalStorage(); return; } } catch(e){}
     try { localStorage.setItem(QUIZ_ID + "-probe","1"); localStorage.removeItem(QUIZ_ID + "-probe"); this.mode = "local"; } catch(e){ this.mode = "memory"; }
   },
+  get B(){ return this.idb ? KV : LS; },
   async list(){
-    if (this.mode === "db"){ const snap = await this.col.limit(1000).get(); return snap.docs.filter(d => d.id.startsWith(ATTEMPT_PREFIX)).map(d => d.data()).filter(Boolean); }
-    if (this.mode === "local"){ const idx = JSON.parse(localStorage.getItem(INDEX_KEY) || "[]"); return idx.map(id => { try { return JSON.parse(localStorage.getItem(ATTEMPT_PREFIX + id)); } catch(e){ return null; } }).filter(Boolean); }
+    if (this.mode === "db"){ const snap = await this.col.limit(1000).get(); return snap.docs.filter(d => d.id.startsWith(ATTEMPT_PREFIX)).map(d => gonfler(d.data())).filter(Boolean); }
+    if (this.mode === "local"){ const B = this.B, idx = B.get(INDEX_KEY) || []; return idx.map(id => { try { return gonfler(B.get(ATTEMPT_PREFIX + id)); } catch(e){ return null; } }).filter(Boolean); }
     return Object.values(this.mem);
   },
+  /* v17 : sur le site, le test part d'abord vers la feuille Google, puis il est gardé sur l'appareil ; si l'appareil
+     n'arrive pas à le garder, il part quand même (l'erreur remonte pour le message, le test reste affiché) */
   async save(att){
-    if (this.mode === "db"){ await this.col.doc(ATTEMPT_PREFIX + att.id).set(att); return; }
-    if (this.mode === "local"){ this.saveLocal(att); SYNC.sauver(att); return; }
+    if (this.mode === "db"){ await this.col.doc(ATTEMPT_PREFIX + att.id).set(degonfler(att)); return; }
+    if (this.mode === "local"){ SYNC.sauver(att); if (await this.saveLocal(att) === false) throw new Error("idb"); return; }
     this.mem[att.id] = att;
   },
-  saveLocal(att){ localStorage.setItem(ATTEMPT_PREFIX + att.id, JSON.stringify(att)); const idx = JSON.parse(localStorage.getItem(INDEX_KEY) || "[]"); if (!idx.includes(att.id)) idx.unshift(att.id); localStorage.setItem(INDEX_KEY, JSON.stringify(idx)); },
-  removeLocal(id){ localStorage.removeItem(ATTEMPT_PREFIX + id); const idx = JSON.parse(localStorage.getItem(INDEX_KEY) || "[]").filter(x => x !== id); localStorage.setItem(INDEX_KEY, JSON.stringify(idx)); },
+  /* IndexedDB : rend la promesse de l'écriture (false si elle a échoué) ; localStorage : lève une erreur quand la place manque */
+  saveLocal(att){ const B = this.B, p = B.set(ATTEMPT_PREFIX + att.id, degonfler(att)); const idx = B.get(INDEX_KEY) || []; if (!idx.includes(att.id)) B.set(INDEX_KEY, [att.id, ...idx]); return p; },
+  removeLocal(id){ const B = this.B; B.del(ATTEMPT_PREFIX + id); B.set(INDEX_KEY, (B.get(INDEX_KEY) || []).filter(x => x !== id)); },
   async remove(id){
     if (this.mode === "db"){ await this.col.doc(ATTEMPT_PREFIX + id).delete(); return; }
-    if (this.mode === "local"){ this.removeLocal(id); SYNC.effacer(id); return; }
+    if (this.mode === "local"){ SYNC.effacer(id); this.removeLocal(id); return; }
     delete this.mem[id];
   },
   async getDoc(id){
     if (this.mode === "db"){ const sn = await this.col.doc(id).get(); return sn && sn.exists ? sn.data() : null; }
-    if (this.mode === "local"){ const v = localStorage.getItem(id); return v ? JSON.parse(v) : null; }
+    if (this.mode === "local") return this.B.get(id);
     return this.memDocs[id] || null;
   },
   async setDoc(id, obj){
     if (this.mode === "db"){ await this.col.doc(id).set(obj); return; }
-    if (this.mode === "local"){ localStorage.setItem(id, JSON.stringify(obj)); return; }
+    if (this.mode === "local"){ this.B.set(id, obj); return; }
     this.memDocs[id] = obj;
   },
 };
@@ -228,13 +345,15 @@ const store = {
    L'outil garde toujours sa copie dans le navigateur (il marche hors ligne) et envoie chaque test à l'intermédiaire,
    qui le range dans la feuille « Révisions – scores ». Ce qui n'a pas pu partir attend dans une file sur l'appareil
    et repart au chargement suivant ou au retour du réseau. Au chargement, les tests faits sur un autre appareil
-   sont ajoutés ; un test effacé laisse une marque « suppr » pour ne pas revenir d'un autre appareil. */
+   sont ajoutés ; un test effacé laisse une marque « suppr » pour ne pas revenir d'un autre appareil.
+   v17 : un test terminé est mis dans la file avant d'être gardé sur l'appareil ; le test en cours vidé à la fin d'un test attend
+   la confirmation de la feuille (attend) ; la file et les marques vivent dans IndexedDB comme les tests. */
 const SYNC_CONF = "revisions-appareil";
 /* adresse de l'intermédiaire, la même que la constante INTERMEDIAIRE de l'accueil du site (publication-github.md § 11) :
    sert au bouton « Entrer mon code » de l'onglet Scores, quand l'appareil n'a pas encore de code pour cet élève */
 const SYNC_URL_SITE = "https://script.google.com/macros/s/AKfycbzUVgqKYNSQaLeKAOk4kCGdYNF0weB5xKBLmZMSWCfmoSVoVf2R9Y6WKwQqh9CON-1K/exec";
 const SYNC = {
-  on:false, url:"", code:"", etat:"", derniere:0, file:[], occupe:false, minuterie:null, echeance:0,
+  on:false, url:"", code:"", etat:"", derniere:0, file:[], occupe:false, minuterie:null, echeance:0, refus:0,
   cleFile: QUIZ_ID + "-sync-file", cleSuppr: QUIZ_ID + "-sync-suppr",
   init(){
     this.on = false;
@@ -243,12 +362,12 @@ const SYNC = {
       const c = JSON.parse(localStorage.getItem(SYNC_CONF) || "null");
       const e = c && c.eleves && c.eleves[OUTIL.eleve];
       if (c && c.url && e && e.code){ this.url = c.url; this.code = e.code; this.on = true; }
-      this.file = JSON.parse(localStorage.getItem(this.cleFile) || "[]");
     } catch(e){ this.on = false; }
+    try { this.file = store.B.get(this.cleFile) || []; } catch(e){ this.file = []; }
   },
-  garderFile(){ try { localStorage.setItem(this.cleFile, JSON.stringify(this.file)); } catch(e){} },
-  supprimes(){ try { return new Set(JSON.parse(localStorage.getItem(this.cleSuppr) || "[]")); } catch(e){ return new Set(); } },
-  noterSuppr(id){ const s = this.supprimes(); s.add(id); try { localStorage.setItem(this.cleSuppr, JSON.stringify([...s].slice(-500))); } catch(e){} },
+  garderFile(){ try { store.B.set(this.cleFile, this.file); } catch(e){} },
+  supprimes(){ try { return new Set(store.B.get(this.cleSuppr) || []); } catch(e){ return new Set(); } },
+  noterSuppr(id){ const s = this.supprimes(); s.add(id); try { store.B.set(this.cleSuppr, [...s].slice(-500)); } catch(e){} },
   async appel(corps){
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     const t = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
@@ -270,15 +389,22 @@ const SYNC = {
     clearTimeout(this.minuterie); this.echeance = due;
     this.minuterie = setTimeout(() => { this.minuterie = null; this.envoyer(); }, due - Date.now());
   },
+  /* v17 : une opération qui porte « attend » (le test en cours vidé à la fin d'un test) ne part qu'une fois le test
+     terminé confirmé par la feuille ; elle n'est jamais dans le même envoi que lui */
+  pret(){ const ids = new Set(this.file.map(x => x.id)); return this.file.filter(x => !x.attend || !ids.has(x.attend)).slice(0, 20); },
   async envoyer(){
     if (!this.on || this.occupe || !this.file.length) return;
     this.occupe = true;
     try {
-      while (this.file.length){
-        const lot = this.file.slice(0, 20);
-        await this.appel({ action:"batch", ops:lot });
+      for (let tour = 0; tour < 50 && this.file.length; tour++){
+        const lot = this.pret(); if (!lot.length) break;
+        const j = await this.appel({ action:"batch", ops:lot.map(({ attend, ...op }) => op) });
+        /* intermédiaire v2 : refus = enregistrements que la feuille n'a pas pris (trop gros…) ; ils quittent la file,
+           ce qui attendait l'un d'eux aussi (le test en cours reste alors sur la feuille), et l'onglet Scores le dit */
+        const refus = new Set((Array.isArray(j.refus) ? j.refus : []).map(r => String(r && r.id != null ? r.id : r)));
+        if (refus.size) this.refus += refus.size;
         const ids = new Set(lot.map(x => x.id + "|" + (x.maj || 0)));
-        this.file = this.file.filter(x => !ids.has(x.id + "|" + (x.maj || 0))); this.garderFile();
+        this.file = this.file.filter(x => !ids.has(x.id + "|" + (x.maj || 0)) && !(x.attend && refus.has(String(x.attend)))); this.garderFile();
       }
       this.etat = "ok"; this.derniere = Date.now();
     } catch(e){ this.etat = e.code === "code" || e.code === "bloque" ? "code" : "hors-ligne"; }
@@ -292,17 +418,18 @@ const SYNC = {
     try { const j = await this.appel({ action:"list", quiz:QUIZ_ID }); this.etat = "ok"; this.derniere = Date.now(); return j.items || []; }
     catch(e){ this.etat = e.code === "code" || e.code === "bloque" ? "code" : "hors-ligne"; return null; }
   },
-  sauver(att){ this.ajouter({ op:"put", id:att.id, type:"test", date:att.date, data:att, maj:Date.now() }); },
+  sauver(att){ this.ajouter({ op:"put", id:att.id, type:"test", date:att.date, data:degonfler(att), maj:Date.now() }); },
   effacer(id){ this.noterSuppr(id); this.ajouter({ op:"put", id, type:"suppr", date:0, data:null, maj:Date.now() }); },
-  doc(id, obj){ this.ajouter({ op:"put", id, type:"doc", date:obj && obj.saved || 0, data:obj, maj:Date.now() }); },
+  doc(id, obj, attend){ const op = { op:"put", id, type:"doc", date:obj && obj.saved || 0, data:obj, maj:Date.now() }; if (attend) op.attend = attend; this.ajouter(op); },
 };
 function syncTexte(){
   if (store.mode !== "local") return "";
   if (!SYNC.on) return /^https?:/.test(location.protocol) ? `Tes scores sont gardés dans ce navigateur uniquement. Pour les retrouver sur tous tes appareils, passe une fois par <a href="../">l'accueil du site</a> et entre ton code.` : "Tes scores sont gardés dans ce navigateur uniquement. Exporte-les de temps en temps.";
   const n = SYNC.file.filter(x => x.type !== "doc").length;
+  const refus = SYNC.refus ? ` ⚠️ ${SYNC.refus} enregistrement${SYNC.refus > 1 ? "s" : ""} refusé${SYNC.refus > 1 ? "s" : ""} par la feuille Google (trop gros) : ${SYNC.refus > 1 ? "ils restent" : "il reste"} seulement sur cet appareil.` : "";
   if (SYNC.etat === "code") return `Le code enregistré sur cet appareil n'est plus accepté : repasse par <a href="../">l'accueil du site</a> pour l'entrer à nouveau. Tes scores restent gardés ici en attendant.`;
   if (SYNC.etat === "hors-ligne" || n) return `🔄 Synchronisation en attente${n ? ` : ${n} enregistrement${n>1?"s":""} partira${n>1?"ont":""} dès que le réseau revient` : ""}. Tes scores sont gardés sur cet appareil en attendant.`;
-  return `☁️ Tes scores sont synchronisés entre tes appareils${SYNC.derniere ? ` (dernière fois à ${String(new Date(SYNC.derniere).getHours()).padStart(2,"0")}h${String(new Date(SYNC.derniere).getMinutes()).padStart(2,"0")})` : ""}.`;
+  return `☁️ Tes scores sont synchronisés entre tes appareils${SYNC.derniere ? ` (dernière fois à ${String(new Date(SYNC.derniere).getHours()).padStart(2,"0")}h${String(new Date(SYNC.derniere).getMinutes()).padStart(2,"0")})` : ""}.${refus}`;
 }
 /* ligne d'état de la synchronisation (onglet Scores) ; sans code sur le site : bouton et petit formulaire pour l'entrer ici */
 function syncBloc(){
@@ -330,7 +457,7 @@ async function syncValider(){
       const c = JSON.parse(localStorage.getItem(SYNC_CONF) || "null") || { eleves:{} };
       c.url = SYNC_URL_SITE; c.eleves = c.eleves || {}; c.eleves[OUTIL.eleve] = { code };
       localStorage.setItem(SYNC_CONF, JSON.stringify(c));
-    } catch(e){}
+    } catch(e){ S.syncBusy = false; S.syncErr = "La mémoire de ce navigateur est pleine : le code n'a pas pu être gardé. Demande à ton papa de libérer de la place (données du site dans les réglages du navigateur)."; render(); return; }
     location.reload(); return;
   }
   S.syncErr = rep && rep.erreur === "code" ? "Ce code n'est pas le bon. Réessaie, ou demande à ton papa."
@@ -934,11 +1061,12 @@ function heureCourte(t){ const d = new Date(t); return d.getHours() + " h " + St
    ============================================================ */
 let draftChain = Promise.resolve();
 let draftSig = "";   /* dernier état gardé : on ne réécrit pas un test en cours qui n'a pas changé (sinon une page restée ouverte sur un autre appareil le rajeunirait en se fermant) */
-function draftLocalSet(obj){ try { localStorage.setItem(DRAFT_ID, JSON.stringify(obj)); return true; } catch(e){ return false; } }
-function draftLocalGet(){ try { const v = localStorage.getItem(DRAFT_ID); return v ? JSON.parse(v) : null; } catch(e){ return null; } }
-function draftWrite(obj){
+/* v17 : sur le site, le test en cours est gardé dans IndexedDB (KV) quand il est disponible */
+function draftLocalSet(obj){ try { if (store.mode === "local" && store.idb){ KV.set(DRAFT_ID, obj); return true; } localStorage.setItem(DRAFT_ID, JSON.stringify(obj)); return true; } catch(e){ return false; } }
+function draftLocalGet(){ try { if (store.mode === "local" && store.idb) return KV.get(DRAFT_ID); const v = localStorage.getItem(DRAFT_ID); return v ? JSON.parse(v) : null; } catch(e){ return null; } }
+function draftWrite(obj, attend){
   const okLocal = draftLocalSet(obj);
-  if (store.mode === "local") SYNC.doc(DRAFT_ID, obj);
+  if (store.mode === "local") SYNC.doc(DRAFT_ID, obj, attend);
   if (store.mode === "db") draftChain = draftChain.then(() => store.setDoc(DRAFT_ID, obj)).then(() => { S.draftErr = false; }, () => { S.draftErr = !okLocal; draftErrShow(); });
   else if (store.mode === "memory"){ store.setDoc(DRAFT_ID, obj); S.draftErr = !okLocal; draftErrShow(); }
 }
@@ -960,7 +1088,8 @@ function draftDetail(d){
 const draftN = d => (d.answers || d.detail || []).length;
 const draftOk = d => !!(d && d.questions && d.questions.length && (d.answers || d.detail));
 function draftPick(a, b){ const ta = a ? a.saved || 0 : -1, tb = b ? b.saved || 0 : -1; const w = ta >= tb ? a : b; return draftOk(w) ? w : null; }
-function draftClear(){ draftSig = ""; S.draft = null; S.draftAsk = false; S.draftBlock = false; draftWrite({ vide:true, saved:Date.now() }); }
+/* attend (v17) : id du test terminé qui doit arriver sur la feuille Google avant que le test en cours y soit vidé */
+function draftClear(attend){ draftSig = ""; S.draft = null; S.draftAsk = false; S.draftBlock = false; draftWrite({ vide:true, saved:Date.now() }, attend); }
 function draftResume(){
   const d = S.draft; if (!d) return;
   S.selected = (d.selected || d.keys || DECKS.map(x => x.key)).filter(k => DECK[k]); S.qDiff = DIFFICULTIES[d.difficulty] ? d.difficulty : S.difficulty; S.mode = MODES[d.mode] ? d.mode : "train"; S.frozen = null;
@@ -1231,9 +1360,17 @@ async function finishQuiz(){
   const att = { id, quiz:QUIZ_ID, date:Date.now(), branche:OUTIL.branche, theme:THEME, deck:Q.label,
     difficulty:DIFFICULTIES[S.qDiff].label, mode:MODES[S.mode].label, ...(ORDRES && ORDRES[S.order] ? { order:ORDRES[S.order].label } : {}), rattrapage:S.rattrapage, parent: S.rattrapage ? (S.rattrParent || null) : null, ...(S.revErr && !S.rattrapage ? { revErreurs:true } : {}), score, total, note:noteFrom(score/total), actif:Q.detail.reduce((s, x) => s + (x.ms || 0), 0), morceaux:(Q.mc || []).map(m => [Math.round(m[0]), Math.round(m[1])]), questions:Q.detail };
   S.attempts = [att, ...S.attempts.filter(a => a.id !== id)];
+  let gardeEchec = false;
   try { await store.save(att); S.storeMsg = store.mode === "memory" ? "Ce résultat est affiché ici, mais il ne sera pas gardé si tu fermes la page. Pense à noter ta note ou à l'exporter." : ""; }
-  catch(e){ S.storeMsg = "Je n'ai pas pu enregistrer ce résultat : il disparaîtra si tu fermes la page. Note ta note ou copie-la pour le chat."; }
-  draftClear();
+  catch(e){
+    /* v17 : l'appareil n'a pas pu garder le test ; sur le site avec un code, il part quand même vers la feuille Google,
+       et le test en cours (toutes les réponses sauf la dernière) reste gardé tant que la feuille n'a pas confirmé */
+    gardeEchec = true;
+    S.storeMsg = SYNC.on ? "Ce résultat n'a pas pu être gardé sur cet appareil (mémoire pleine), mais il part vers tes autres appareils. Avant de fermer la page, attends que l'onglet Scores affiche ☁️ « synchronisés », ou note ta note."
+      : "Je n'ai pas pu enregistrer ce résultat : il disparaîtra si tu fermes la page. Note ta note ou copie-la pour le chat."; }
+  /* v17 : le test en cours n'est effacé de la feuille Google qu'après la confirmation que le test terminé y est arrivé */
+  if (gardeEchec && SYNC.on){ draftSig = ""; S.draft = null; S.draftAsk = false; S.draftBlock = false; SYNC.doc(DRAFT_ID, { vide:true, saved:Date.now() }, att.id); }
+  else draftClear(att.id);
   S.lastResult = att; S.frozen = null; S.paperMsg = ""; S.paperCopy = ""; S.screen = "results"; render(); window.scrollTo(0,0);
 }
 
@@ -1618,7 +1755,7 @@ document.addEventListener("focusin", e => { if (e.target.classList && e.target.c
 
 /* le test en cours est aussi gardé quand la page passe en arrière-plan */
 /* … et ce qui attend d'être synchronisé part tout de suite (les envois répétés ne créent pas de doublon) */
-function syncAuDepart(){ if (!SYNC.on || !SYNC.file.length || !navigator.sendBeacon) return; try { navigator.sendBeacon(SYNC.url, JSON.stringify({ eleve:OUTIL.eleve, code:SYNC.code, action:"batch", ops:SYNC.file.slice(0, 20) })); } catch(e){} }
+function syncAuDepart(){ if (!SYNC.on || !SYNC.file.length || !navigator.sendBeacon) return; try { navigator.sendBeacon(SYNC.url, JSON.stringify({ eleve:OUTIL.eleve, code:SYNC.code, action:"batch", ops:SYNC.pret().map(({ attend, ...op }) => op) })); } catch(e){} }
 document.addEventListener("visibilitychange", () => { if (document.hidden){ chronoPause(); draftSave(); syncAuDepart(); } else chronoMarche(); });
 window.addEventListener("pagehide", () => { chronoPause(); draftSave(); syncAuDepart(); });
 /* chaque clic ou frappe pendant un test relance le chronomètre (et compte au plus 2 minutes depuis l'action précédente) */
