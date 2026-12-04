@@ -56,7 +56,7 @@ a.door .sync{display:block;margin-top:8px;color:var(--soft);font-size:12.5px}
 <p class="oubli" id="oubli" hidden><button type="button" id="oubli-b">Oublier les codes de cet appareil</button></p>
 <p class="maj" id="maj"></p>
 </main>
-<script id="version" type="application/json">{ "version": 2, "maj": "2026-11-01T17:48" }</script>
+<script id="version" type="application/json">{ "version": 3, "maj": "2026-12-04T13:21" }</script>
 <script>
 /* Synchronisation des scores (refonte D4) : l'accueil enregistre sur l'appareil l'adresse de l'intermédiaire
    et le code de l'élève (clé « revisions-appareil »), que les outils de révision du site relisent.
@@ -115,5 +115,6 @@ const INTERMEDIAIRE = "https://script.google.com/macros/s/AKfycbzUVgqKYNSQaLeKAO
   }catch(e){}
 })();
 </script>
+<script src="menage-memoire.js" defer></script>
 </body>
 </html>
