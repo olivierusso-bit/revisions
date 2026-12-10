@@ -21,6 +21,16 @@
    · 3 (01.11.2026, D6 : cards() peut donner k (identité de carte d'un ancien outil, à reprendre telle quelle dans q.card par fill)
    et label (libellé de la carte pour « les cartes qui résistent » quand la question enregistrée n'a pas de label) ; le contenu peut aussi fournir COUCHE_CONTENU, ajouté à COUCHE (accroches
    facultatives du noyau ou remplacement d'une fonction de la couche) ; sans eux, rien ne change).
+   · 4 (10.12.2026, demande du parent : versoDuo(o), le dos commun des cartes de langues — la langue étrangère et le français
+   côte à côte, deux cases de même taille et de même hauteur, chacune avec son nom de langue écrit, la source dessous ;
+   CSS .duo de base.css v4 ; à appeler dans GENS.face du contenu ; les outils déjà livrés ne changent pas).
+
+   versoDuo({ langue, drapeau, lang, mot, plus, fr, src }) → html du verso (backHtml), déjà échappé :
+     langue  : nom écrit de la langue étrangère (« anglais », « allemand »)      drapeau : emoji devant le nom (facultatif)
+     lang    : code de la langue du mot (« en », « de »), pour les lecteurs d'écran
+     mot     : le mot ou la phrase en langue étrangère, tel que le livre l'écrit (avec l'article en allemand)
+     plus    : complément facultatif sous le mot étranger, plus petit (pluriel du livre, participe passé…)
+     fr      : la traduction française affichée        src : la source (« livre p. 12, … »), écrite sous les deux cases
 
    Ce que fill(q, kind, it, d, pool) peut poser sur la question (étape C2) :
      q.word, q.options | q.accept, q.answer, q.expl, q.hint, q.keep (défaut true)
@@ -104,6 +114,14 @@ const COUCHE = {
     return [...out].map(v => [...v].map(lvUnit).join("")).filter(Boolean);
   },
 };
+
+/* dos commun des cartes de langues (version 4) : appelé par le contenu dans GENS.face (backHtml) ; esc vient du noyau */
+function versoDuo(o){
+  const lg = o.lang ? ` lang="${esc(o.lang)}"` : "";
+  return `<span class="duo"><span class="duo-c duo-l"><small>${o.drapeau ? esc(o.drapeau) + " " : ""}${esc(o.langue)}</small><b${lg}>${esc(o.mot)}</b>${o.plus ? `<span class="duo-plus"${lg}>${esc(o.plus)}</span>` : ""}</span>`
+    + `<span class="duo-c duo-fr"><small>🇫🇷 français</small><b>${esc(o.fr)}</b></span></span>`
+    + (o.src ? `<span class="face-mini duo-src">— ${esc(o.src)}</span>` : "");
+}
 
 /* réglages propres à un outil (version 3) : le contenu peut déclarer COUCHE_CONTENU = { … } (ex. charger, isRight, liveCands, allCards) */
 if (typeof COUCHE_CONTENU !== "undefined") Object.assign(COUCHE, COUCHE_CONTENU);

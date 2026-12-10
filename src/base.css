@@ -3,6 +3,9 @@
    · 3 (01.11.2026, C3 : code de paquet, numéro de section de fiche, astuce « attention », état du paquet dans la fiche,
    clavier et aperçu de saisie, badge « chiffres changés », variable --mono ; étiquette « Rattrapage » de l'historique
    corrigée : elle s'affichait en barre pleine sans texte lisible).
+   · 4 (10.12.2026, demande du parent : dos des cartes de langues — .duo, la langue étrangère et le français côte à côte, deux cases
+   de même taille et de même hauteur, chacune avec son nom de langue écrit ; couleurs prises dans le thème de l'outil : --court pour
+   la langue étrangère, --jersey pour le français ; réglables par le thème avec --duo-l, --duo-l-fond, --duo-fr, --duo-fr-fond).
    Rayons et couleurs d'appoint réglables par le thème de l'outil (CSS_THEME est appliqué après ce fichier) */
 :root{ --r-xl:16px; --r-l:14px; --r:12px; --r-m:10px; --r-s:8px; --r-xs:5px; --focus:var(--court); --scorebox-border:#35406A; --mono:ui-monospace,Menlo,Consolas,monospace; }
 /* CSS de base commune à tous les outils (noyau). La palette (:root, mode sombre) et les couleurs des étiquettes (.chip.<tag>) viennent du contenu. */
@@ -90,6 +93,16 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .face-word{font-family:var(--display);font-weight:600;font-size:clamp(18px,4.8vw,22px);text-align:center;line-height:1.2}
 .face-mini{font-size:13.5px;color:var(--court);font-weight:700;text-align:center}
 .face-hint{position:absolute;bottom:12px;font-size:12px;color:var(--soft)}
+/* dos des cartes de langues (v4, couche Langues v4, versoDuo) : langue étrangère à gauche, français à droite, même taille, même hauteur ;
+   chaque case porte le nom de sa langue écrit (lisible sans les couleurs) ; couleurs du thème, en clair comme en sombre */
+.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;width:100%;align-items:stretch}
+.duo-c{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:12px 8px;border-radius:var(--r);border:2px solid;text-align:center;min-width:0;color:var(--ink)}
+.duo-c small{font-size:12px;font-weight:700}
+.duo-c b{font-family:var(--display);font-weight:600;font-size:clamp(17px,4.6vw,22px);line-height:1.2;overflow-wrap:anywhere}
+.duo-c .duo-plus{font-size:13px;font-weight:700;color:var(--soft);overflow-wrap:anywhere}
+.duo-l{border-color:var(--duo-l,var(--court));background:var(--sheet);background:var(--duo-l-fond,color-mix(in srgb,var(--court) 16%,var(--sheet)))}
+.duo-fr{border-color:var(--duo-fr,var(--jersey));background:var(--sheet);background:var(--duo-fr-fond,color-mix(in srgb,var(--jersey) 18%,var(--sheet)))}
+.duo-src{font-size:12px!important;font-weight:400!important;color:var(--soft)!important}
 
 /* réglages */
 .opts{display:flex;flex-direction:column;gap:9px}
