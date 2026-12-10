@@ -49,14 +49,27 @@ const CSS_THEME = `
 .wl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 12px;margin:4px 0}
 .wl span{padding:6px 0;border-top:1px solid var(--rule);font-size:15px}
 .wl span.en b{font-weight:700;padding:0 3px;border-radius:2px;background:var(--hl,transparent);color:var(--ink)}
+/* verso des cartes (v2) : anglais et français côte à côte, même taille, chacun sa couleur et son nom écrit */
+.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;width:100%;align-items:stretch}
+.duo-c{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:12px 8px;border-radius:12px;border:2px solid;text-align:center;min-width:0}
+.duo-c small{font-size:12px;font-weight:700}
+.duo-c b{font-family:var(--display);font-weight:600;font-size:clamp(17px,4.6vw,22px);line-height:1.2;overflow-wrap:anywhere}
+.duo-en{background:#e2f1e2;border-color:#2f7d3a;color:#1b4d23}
+.duo-fr{background:#ffe9c7;border-color:#d9821c;color:#6b3d00}
+:root[data-theme="dark"] .duo-en{background:#1d3322;border-color:#7ed38a;color:#d4f2d8}
+:root[data-theme="dark"] .duo-fr{background:#3d2a12;border-color:#ffb347;color:#ffe2b8}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .duo-en{background:#1d3322;border-color:#7ed38a;color:#d4f2d8}:root:not([data-theme="light"]) .duo-fr{background:#3d2a12;border-color:#ffb347;color:#ffe2b8}}
+.duo-src{font-size:12px!important;font-weight:400!important;color:var(--soft)!important}
 .wl.u31{--hl:var(--hl-o)} .wl.u32{--hl:var(--hl-y)} .wl.u33{--hl:var(--hl-g)} .wl.u34{--hl:var(--hl-p)} .wl.u35{--hl:transparent}
 `;
 
 const QUIZ_ID = "liano-quiz-anglais-unit3";
 const DUE = { iso:"2026-12-04", long:"vendredi 4 décembre", short:"04.12" };
 const THEME = "Unit 3 (vocabulaire 3.1 à 3.5)";
-const VERSION = { n:1, date:"27.11.2026" };   /* v1 : 27.11.2026, première version — couche Langues (anglais), noyau v16 :
-   tout le vocabulaire de la Unit 3, cinq paquets rangés comme les groupes surlignés du livre (3.1 à 3.4) et Art (3.5). */
+const VERSION = { n:2, date:"10.12.2026" };   /* v1 : 27.11.2026, première version — couche Langues (anglais), noyau v16 :
+   tout le vocabulaire de la Unit 3, cinq paquets rangés comme les groupes surlignés du livre (3.1 à 3.4) et Art (3.5).
+   v2 : 10.12.2026, demande du papa : au verso des cartes, l'anglais et le français côte à côte, à la même taille, chacun avec sa couleur
+   et son nom écrit (« anglais », « français ») ; réassemblé sur le noyau v17. */
 
 const OUTIL = {
   eleve:"Liano", classe:"7e HarmoS", branche:"Anglais",
@@ -225,7 +238,7 @@ const GENS = {
       return [it.phrase ? (pile() ? "mcq_fr" : "mcq_en") : (pile() ? "type_fr" : "mcq_en")];
     },
     fill:(q, kind, it, d) => anFill(q, kind, it, d),
-    face:(d, it) => ({ tagF:d.title, front:anLabel(it), hintF:"Touche pour voir la réponse", tagB:"Réponse", backHtml:`<span class="face-word">${esc(it.frShow)}</span><span class="face-mini">🇬🇧 ${esc(anLabel(it))}</span><span class="face-mini">— ${esc(d.src)}</span>` }),
+    face:(d, it) => ({ tagF:d.title, front:anLabel(it), hintF:"Touche pour voir la réponse", tagB:"Réponse", backHtml:`<span class="duo"><span class="duo-c duo-en"><small>🇬🇧 anglais</small><b lang="en">${esc(anLabel(it))}</b></span><span class="duo-c duo-fr"><small>🇫🇷 français</small><b>${esc(it.frShow)}</b></span></span><span class="face-mini duo-src">— ${esc(d.src)}</span>` }),
   },
 };
 
